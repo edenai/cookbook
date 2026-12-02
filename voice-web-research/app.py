@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 import edenai
+from citations import cited_sources
 
 STT = "audio/speech_to_text_async/gradium"
 CHOICES = {  # first entry = default; the presenter can swap them live in the UI
@@ -22,7 +23,7 @@ CHOICES = {  # first entry = default; the presenter can swap them live in the UI
 MAX_SEARCHES = 2  # per question: models happily fire ten searches at once, which is slow and costly on stage
 SYSTEM = ("You are a research assistant. Today is {today}. Use web_search (at most twice) for anything time-sensitive "
           "or factual, and put the month and year in queries about recent events. Answer in at most 80 words of plain "
-          "prose that sounds natural read aloud, then a line 'Sources:' with the numbered URLs you used.")
+          "prose that sounds natural read aloud, then a line 'Sources:' followed by a numbered list with one plain URL per line.")
 TOOLS = [{"type": "function", "function": {
     "name": "web_search", "description": "Search the web. Returns titles, URLs and page content.",
     "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}}]
@@ -108,10 +109,11 @@ async def ask(audio: UploadFile | None = None, text: str = Form(""),
                 content = json.dumps(results)[:6000] if results is not None else "Search limit reached: answer with what you have."
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": content})
         answer = (msg.get("content") or "").strip()
-        cited = [(u, t) for u, t in sources.items() if u in answer] or list(sources.items())[:5]
+        sections = re.split(r"(?m)^[ \t]*Sources:[ \t]*", answer, maxsplit=1)
+        references = sections[1] if len(sections) > 1 else ""
 
-        return {"transcript": transcript, "answer": answer, "spoken": re.sub(r"[*_#`]", "", answer.split("Sources:")[0]).strip() or answer,  # no markdown aloud
-                "sources": [{"title": t, "url": u} for u, t in cited], "steps": steps}
+        return {"transcript": transcript, "answer": answer, "spoken": re.sub(r"[*_#`]", "", sections[0]).strip() or answer,  # no markdown aloud
+                "sources": cited_sources(references, sources), "steps": steps}
 
     return await respond(pipeline(), steps)
 
